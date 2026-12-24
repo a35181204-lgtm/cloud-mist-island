@@ -454,7 +454,7 @@ body {
 .stage-wrap {
   position: relative;
   width: 100%;
-  max-height: calc(100vh - 178px);
+  max-height: calc(100vh - 190px);
   aspect-ratio: 1120 / 630;
   margin: 0 auto;
   border: 4px solid var(--wood);

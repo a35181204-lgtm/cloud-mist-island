@@ -1,4 +1,5 @@
 import { MapDef, Platform } from '../types/game';
+import { getArtAsset } from './assetLoader';
 
 function drawCloud(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, alpha = 0.72): void {
   ctx.save();
@@ -35,7 +36,7 @@ function drawRoundedRect(
 }
 
 // =========================================================================
-// 1. 台中公園（湖心亭・雙圓頂紅亭、拱橋、日月湖、垂柳、雲霧山景）
+// 1. 台中公園（湖心亭・手繪鮮明線條卡通背景 ＋ 動態水面反光與光點）
 // =========================================================================
 function drawTaichungParkBg(
   ctx: CanvasRenderingContext2D,
@@ -44,6 +45,46 @@ function drawTaichungParkBg(
   camX: number,
   time: number
 ): void {
+  const art = getArtAsset('taichung_park_bg');
+  if (art) {
+    // 以柔和視差捲動繪製手繪寬螢幕台中公園・湖心亭背景，讓石板草地完美對齊 y=560 地面！
+    const drawW = Math.max(viewW + 260, Math.round(viewH * (art.naturalWidth / art.naturalHeight) * 1.12));
+    const drawH = Math.round(drawW * (art.naturalHeight / art.naturalWidth));
+    const maxPan = Math.max(0, drawW - viewW);
+    const panProgress = Math.max(0, Math.min(1, camX / 780));
+    const dx = -panProgress * maxPan;
+    const dy = viewH - drawH;
+    ctx.drawImage(art, dx, dy, drawW, drawH);
+
+    // 動態湖面閃光波紋
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 240, 0.5)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 10; i++) {
+      const rx = ((i * 145 - camX * 0.28 + Math.sin(time * 1.6 + i) * 10) % (viewW + 120)) - 40;
+      const ry = 435 + (i % 4) * 20;
+      ctx.globalAlpha = 0.25 + 0.35 * Math.abs(Math.sin(time * 2.2 + i));
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx + 28 + (i % 3) * 10, ry);
+      ctx.stroke();
+    }
+
+    // 垂柳燈籠溫暖微光呼吸＆陽光光塵
+    for (let i = 0; i < 18; i++) {
+      const px = ((i * 113 + time * 16 - camX * 0.35) % (viewW + 60) + viewW + 60) % (viewW + 60) - 30;
+      const py = 120 + ((i * 67) % 360) + Math.sin(time * 1.8 + i) * 14;
+      ctx.globalAlpha = 0.35 + 0.45 * Math.abs(Math.sin(time * 2.5 + i));
+      ctx.fillStyle = '#fff9d6';
+      ctx.beginPath();
+      ctx.arc(px, py, 2 + (i % 2) * 1.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Fallback（若圖片尚未載入完畢）
   // 童話晨光天空
   const sky = ctx.createLinearGradient(0, 0, 0, viewH);
   sky.addColorStop(0, '#78c6f7');
@@ -833,7 +874,13 @@ export function renderPlatforms(
     ctx.save();
     switch (p.style) {
       case 'grass': {
-        // 台中公園青草＋溫潤石板地面
+        // 若手繪台中公園背景已載入，保留原畫精緻的石板與草地步道，只補柔和邊界光影！
+        if (getArtAsset('taichung_park_bg')) {
+          ctx.fillStyle = 'rgba(255, 250, 224, 0.14)';
+          ctx.fillRect(sx, p.y, p.w, 3);
+          break;
+        }
+        // Fallback：台中公園青草＋溫潤石板地面
         ctx.fillStyle = '#8b6d5c';
         ctx.fillRect(sx, p.y + 18, p.w, p.h - 18);
         ctx.fillStyle = '#6ec26d';

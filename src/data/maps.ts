@@ -76,7 +76,11 @@ export const MAPS: Record<MapId, MapDef> = {
         questIds: ['q_opera_harmony', 'q_golden_leopard_legend'],
       },
     ],
-    spawns: [],
+    spawns: [
+      // 台中公園右側小草坪的迷路珍奶精靈（讓玩家一進場就能看到並練習打怪掉寶！）
+      { monsterId: 'boba_spirit', x: 1020, y: 560, patrolMinX: 880, patrolMaxX: 1200, respawnSec: 5 },
+      { monsterId: 'boba_spirit', x: 1520, y: 560, patrolMinX: 1410, patrolMaxX: 1680, respawnSec: 5 },
+    ],
   },
 
   // 2. 逢甲夜市（奇幻燈籠街市・Lv.1–4）

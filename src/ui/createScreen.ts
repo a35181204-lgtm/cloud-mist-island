@@ -1,6 +1,7 @@
 import { JOB_LIST, JOBS } from '../data/jobs';
 import { ORIGIN_LIST, ORIGINS } from '../data/origins';
 import { soundEngine } from '../audio/soundEngine';
+import { getArtAsset } from '../render/assetLoader';
 import {
   HAIR_COLORS,
   OUTFIT_COLORS,
@@ -45,17 +46,20 @@ export function mountCreateScreen(
             <h1>☁️ 雲霧島之歌</h1>
             <p>七分奇幻童話 × 三分台灣幽默 — 辭職不當社畜，從台中公園展開打怪賺錢之旅！</p>
           </div>
-          ${
-            existingSave
-              ? `<div class="continue-banner">
-                  <div style="font-size:12px;">
-                    <strong>上次冒險：${existingSave.name}</strong><br/>
-                    Lv.${existingSave.level} ${JOBS[existingSave.job].name}（${ORIGINS[existingSave.origin].name}）
-                  </div>
-                  <button class="primary-btn" id="btn-continue" style="padding:8px 14px;font-size:13px;">繼續冒險</button>
-                </div>`
-              : `<button class="secondary-btn" id="btn-bgm-preview">🎵 試聽主題曲</button>`
-          }
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <button class="secondary-btn" id="btn-bgm-preview">🎵 試聽台中公園新 BGM</button>
+            ${
+              existingSave
+                ? `<div class="continue-banner">
+                    <div style="font-size:12px;">
+                      <strong>上次冒險：${existingSave.name}</strong><br/>
+                      Lv.${existingSave.level} ${JOBS[existingSave.job].name}（${ORIGINS[existingSave.origin].name}）
+                    </div>
+                    <button class="primary-btn" id="btn-continue" style="padding:8px 14px;font-size:13px;">繼續冒險</button>
+                  </div>`
+                : ''
+            }
+          </div>
         </div>
 
         <div class="create-body">
@@ -263,34 +267,33 @@ export function mountCreateScreen(
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
 
-      // 迷你童話天空與草地背景
-      const sky = ctx.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, '#8ecae6');
-      sky.addColorStop(0.68, '#dff6ff');
-      sky.addColorStop(1, '#fff3d6');
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h);
+      const parkArt = getArtAsset('taichung_park_bg');
+      if (parkArt) {
+        const aspect = parkArt.naturalWidth / parkArt.naturalHeight;
+        const dh = h;
+        const dw = dh * aspect;
+        ctx.drawImage(parkArt, -(dw - w) * 0.45, 0, dw, dh);
+      } else {
+        // 迷你童話天空與草地背景（fallback）
+        const sky = ctx.createLinearGradient(0, 0, 0, h);
+        sky.addColorStop(0, '#8ecae6');
+        sky.addColorStop(0.68, '#dff6ff');
+        sky.addColorStop(1, '#fff3d6');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, w, h);
 
-      // 可愛湖心亭剪影點綴
-      ctx.fillStyle = 'rgba(207, 63, 53, 0.35)';
-      ctx.beginPath();
-      ctx.moveTo(155, 130);
-      ctx.quadraticCurveTo(195, 105, 235, 130);
-      ctx.closePath();
-      ctx.fill();
+        ctx.fillStyle = '#73c570';
+        ctx.fillRect(0, 168, w, 52);
+        ctx.fillStyle = '#97e380';
+        ctx.fillRect(0, 168, w, 8);
+      }
 
-      // 草地
-      ctx.fillStyle = '#73c570';
-      ctx.fillRect(0, 168, w, 52);
-      ctx.fillStyle = '#97e380';
-      ctx.fillRect(0, 168, w, 8);
-
-      // 預覽會呼吸的 Q 版紙娃娃角色
+      // 預覽會呼吸的 Q 版手繪主角
       renderChibiCharacter(
         ctx,
         {
-          x: w / 2,
-          y: 175,
+          x: w * 0.4,
+          y: 186,
           facing: 1,
           job: selectedJob,
           appearance,
@@ -299,10 +302,23 @@ export function mountCreateScreen(
           attackTimer: 0,
           hurtTimer: 0,
           name: playerName,
-          scale: 1.55,
+          scale: 1.15,
         },
         t
       );
+
+      // 旁邊放一隻可愛彈跳的珍奶精靈一起預覽！
+      const bobaArt = getArtAsset('boba_spirit');
+      if (bobaArt) {
+        const hop = Math.abs(Math.sin(t * 5.2)) * 8;
+        const bh = 68;
+        const bw = bh * (bobaArt.naturalWidth / bobaArt.naturalHeight);
+        ctx.fillStyle = 'rgba(20, 18, 36, 0.25)';
+        ctx.beginPath();
+        ctx.ellipse(w * 0.78, 188, 18, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.drawImage(bobaArt, w * 0.78 - bw / 2, 188 - bh - hop, bw, bh);
+      }
 
       previewRaf = requestAnimationFrame(tick);
     };

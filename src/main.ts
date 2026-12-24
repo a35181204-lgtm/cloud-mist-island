@@ -1,9 +1,12 @@
 import './styles.css';
 import { soundEngine } from './audio/soundEngine';
 import { GameEngine } from './engine/gameEngine';
+import { preloadArtAssets } from './render/assetLoader';
 import { PlayerSaveData } from './types/game';
 import { mountCreateScreen } from './ui/createScreen';
 import { buildGameLayoutHtml, GameHud } from './ui/hud';
+
+preloadArtAssets();
 
 const app = document.querySelector<HTMLElement>('#app')!;
 let cleanupCurrent: (() => void) | null = null;

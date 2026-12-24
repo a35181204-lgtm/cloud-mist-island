@@ -1,4 +1,5 @@
 import { MonsterDef, NpcDef, Portal } from '../types/game';
+import { getArtAsset } from './assetLoader';
 
 export interface ActiveMonsterRender {
   def: MonsterDef;
@@ -25,7 +26,9 @@ export function renderMonster(
   time: number
 ): void {
   const { def, x, y, facing, hp, hurtTimer, quipText } = m;
-  const bounce = Math.abs(Math.sin(time * (def.isBoss ? 4.2 : 6.2) + x * 0.02)) * (def.isBoss ? 7 : 5);
+  const phase = time * (def.isBoss ? 4.2 : 6.2) + x * 0.02;
+  const bounce = Math.abs(Math.sin(phase)) * (def.isBoss ? 7 : 6);
+  const bobaArt = def.visualKind === 'boba_spirit' ? getArtAsset('boba_spirit') : null;
 
   ctx.save();
   ctx.translate(x, y);
@@ -33,7 +36,7 @@ export function renderMonster(
   // 地面陰影
   ctx.fillStyle = 'rgba(20, 15, 35, 0.25)';
   ctx.beginPath();
-  ctx.ellipse(0, 0, def.width * 0.44, 6, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, def.width * 0.48, 6, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.save();
@@ -41,37 +44,47 @@ export function renderMonster(
   ctx.scale(facing, 1);
 
   if (hurtTimer > 0) {
-    ctx.filter = 'brightness(1.5)';
+    ctx.filter = 'brightness(1.55)';
   }
 
-  switch (def.visualKind) {
-    case 'boba_spirit':
-      drawBobaSpirit(ctx, time);
-      break;
-    case 'mist_mushroom':
-      drawMistMushroom(ctx, time);
-      break;
-    case 'tiger_89':
-      drawTiger89(ctx, time);
-      break;
-    case 'opera_note':
-      drawOperaNote(ctx, time);
-      break;
-    case 'golden_leopard_boss':
-      drawGoldenLeopardBoss(ctx, time);
-      break;
-    case 'sugar_sprite':
-      drawSugarSprite(ctx, time);
-      break;
-    default:
-      drawBobaSpirit(ctx, time);
+  if (bobaArt) {
+    // 珍奶精靈 Q 彈擠壓彈跳動畫（原圖朝左，facing=1 向右時水平翻轉）
+    const squashY = 1 + Math.sin(phase * 2) * 0.055 - (hurtTimer > 0 ? 0.1 : 0);
+    const squashX = 1 / Math.sqrt(Math.max(0.7, squashY));
+    ctx.scale(-squashX, squashY);
+    const spriteH = 74;
+    const spriteW = spriteH * (bobaArt.naturalWidth / bobaArt.naturalHeight);
+    ctx.drawImage(bobaArt, -spriteW / 2, -spriteH + 4, spriteW, spriteH);
+  } else {
+    switch (def.visualKind) {
+      case 'boba_spirit':
+        drawBobaSpirit(ctx, time);
+        break;
+      case 'mist_mushroom':
+        drawMistMushroom(ctx, time);
+        break;
+      case 'tiger_89':
+        drawTiger89(ctx, time);
+        break;
+      case 'opera_note':
+        drawOperaNote(ctx, time);
+        break;
+      case 'golden_leopard_boss':
+        drawGoldenLeopardBoss(ctx, time);
+        break;
+      case 'sugar_sprite':
+        drawSugarSprite(ctx, time);
+        break;
+      default:
+        drawBobaSpirit(ctx, time);
+    }
   }
 
   ctx.restore();
 
   // 怪物名牌與血條
-  const barW = def.isBoss ? 94 : 52;
-  const topY = -def.height - 20;
+  const barW = def.isBoss ? 94 : 56;
+  const topY = -(bobaArt ? 74 : def.height) - 18;
   ctx.fillStyle = 'rgba(22, 18, 36, 0.72)';
   ctx.beginPath();
   ctx.roundRect(-barW / 2 - 4, topY - 15, barW + 8, 24, 6);

@@ -1,5 +1,6 @@
 import { Appearance, JobId } from '../types/game';
 import { JOBS } from '../data/jobs';
+import { getArtAsset } from './assetLoader';
 
 export interface CharacterRenderState {
   x: number;
@@ -57,6 +58,94 @@ export function renderChibiCharacter(
   } = state;
 
   const jobDef = JOBS[job];
+  const heroSprite = getArtAsset('hero_chibi');
+
+  // === 高質感手繪鮮明線條卡通 Q 版主角精靈圖 ===
+  if (heroSprite) {
+    const hop = isMoving
+      ? Math.abs(Math.sin(time * 13)) * 7
+      : isGrounded
+      ? Math.sin(time * 3.4) * 1.5
+      : 0;
+    const breathScaleY = isGrounded
+      ? 1 + Math.sin(time * (isMoving ? 13 : 3.4)) * (isMoving ? 0.045 : 0.022)
+      : 1.05;
+    const breathScaleX = 1 / Math.sqrt(breathScaleY);
+    const tilt = isMoving ? Math.sin(time * 13) * 0.075 : 0;
+    const lunge = attackTimer > 0 ? Math.sin((attackTimer / 0.25) * Math.PI) * 12 : 0;
+    const attackTilt = attackTimer > 0 ? Math.sin((attackTimer / 0.25) * Math.PI) * 0.18 : 0;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+
+    // 腳底自然陰影
+    if (isGrounded) {
+      ctx.fillStyle = 'rgba(28, 22, 36, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(0, 1, 22, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (hurtTimer > 0 && Math.floor(time * 24) % 2 === 0) {
+      ctx.globalAlpha = 0.55;
+    }
+
+    ctx.save();
+    ctx.scale(facing, 1);
+    ctx.translate(lunge, -hop);
+    ctx.rotate(tilt + attackTilt);
+    ctx.scale(breathScaleX, breathScaleY);
+
+    // 披風（裝備後疊加在背後）
+    if (appearance.capeId) {
+      const capeColor = appearance.capeId === 'cape_golden_leopard' ? '#f6c324' : '#74d7e8';
+      const capeSway = Math.sin(time * 6) * 5 + (isMoving ? -8 : 0);
+      ctx.fillStyle = capeColor;
+      ctx.beginPath();
+      ctx.moveTo(-10, -40);
+      ctx.quadraticCurveTo(-36 + capeSway, -24, -32 + capeSway, -5);
+      ctx.lineTo(-4, -10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = appearance.capeId === 'cape_golden_leopard' ? '#fff4b8' : '#e0fbff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    // 繪製手繪 Q 版主角（高約 92px，黃金老楓之谷可愛比例！）
+    const spriteH = 92;
+    const spriteW = spriteH * (heroSprite.naturalWidth / heroSprite.naturalHeight);
+    ctx.drawImage(heroSprite, -spriteW * 0.45, -spriteH + 5, spriteW, spriteH);
+
+    // 裝備帽子疊加在可愛頭頂
+    if (appearance.hatId) {
+      ctx.save();
+      ctx.translate(-3, -18);
+      drawHat(ctx, appearance.hatId);
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // 角色名牌
+    if (name) {
+      const label = level ? `Lv.${level} ${name}` : name;
+      ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
+      const tw = ctx.measureText(label).width + 16;
+      ctx.fillStyle = 'rgba(24, 24, 38, 0.78)';
+      ctx.beginPath();
+      ctx.roundRect(-tw / 2, 8, tw, 20, 6);
+      ctx.fill();
+      ctx.fillStyle = '#fff9e6';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, 0, 22);
+    }
+
+    ctx.restore();
+    return;
+  }
+
   const bob = isMoving
     ? Math.abs(Math.sin(time * 13)) * 4
     : isGrounded

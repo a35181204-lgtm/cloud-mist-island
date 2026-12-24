@@ -227,12 +227,18 @@ const TRACKS: Record<BgmTrackId, TrackPattern> = {
   },
 };
 
+const REAL_AUDIO_TRACKS: Partial<Record<BgmTrackId, string>> = {
+  title: './audio/taichung_park.mp3',
+  taichung_park: './audio/taichung_park.mp3',
+};
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private bgmGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private timerId: number | null = null;
+  private bgmAudio: HTMLAudioElement | null = null;
   private currentTrack: BgmTrackId | null = null;
   private stepIndex = 0;
   private muted = false;
@@ -258,6 +264,9 @@ class SoundEngine {
     if (this.ctx && this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
+    if (this.bgmAudio && this.bgmAudio.paused && !this.muted) {
+      void this.bgmAudio.play().catch(() => {});
+    }
   }
 
   public isMuted(): boolean {
@@ -269,6 +278,12 @@ class SoundEngine {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.85, this.ctx.currentTime, 0.03);
     }
+    if (this.bgmAudio) {
+      this.bgmAudio.muted = this.muted;
+      if (!this.muted && this.bgmAudio.paused) {
+        void this.bgmAudio.play().catch(() => {});
+      }
+    }
     return this.muted;
   }
 
@@ -277,9 +292,27 @@ class SoundEngine {
   }
 
   public playBgm(trackId: BgmTrackId): void {
-    if (this.currentTrack === trackId && this.timerId !== null) return;
+    if (this.currentTrack === trackId && (this.timerId !== null || this.bgmAudio !== null)) {
+      if (this.bgmAudio && this.bgmAudio.paused && !this.muted) {
+        void this.bgmAudio.play().catch(() => {});
+      }
+      return;
+    }
     this.stopBgm();
     this.currentTrack = trackId;
+
+    // 優先播放真實樂器音源編曲的 MP3 BGM（如台中公園・湖心亭！）
+    const audioUrl = REAL_AUDIO_TRACKS[trackId];
+    if (audioUrl) {
+      const audio = new Audio(audioUrl);
+      audio.loop = true;
+      audio.volume = 0.55;
+      audio.muted = this.muted;
+      this.bgmAudio = audio;
+      void audio.play().catch(() => {});
+      return;
+    }
+
     this.stepIndex = 0;
     const track = TRACKS[trackId];
     const stepMs = (60 / track.tempo / 2) * 1000;
@@ -357,6 +390,11 @@ class SoundEngine {
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
       this.timerId = null;
+    }
+    if (this.bgmAudio) {
+      this.bgmAudio.pause();
+      this.bgmAudio.currentTime = 0;
+      this.bgmAudio = null;
     }
     this.currentTrack = null;
   }
