@@ -1,0 +1,16 @@
+{
+  "name": "cloud-mist-island",
+  "version": "0.1.0",
+  "private": true,
+  "description": "《雲霧島之歌》— 台灣奇幻童話 2D 橫向卷軸 RPG",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vite": "^6.0.6"
+  }
+}
