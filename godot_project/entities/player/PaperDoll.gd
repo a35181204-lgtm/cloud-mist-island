@@ -1,7 +1,8 @@
 class_name PaperDoll
 extends Node2D
-## 正統老楓之谷式：6 個身體關節（Pivot）＋ 11 個完全獨立裝備圖層！
-## 換任何裝備都只要把對應 Slot 的 Sprite2D 換成一張透明 PNG，就會自動跟著跑跳揮砍。
+## 正統老楓之谷式：6 個身體關節（Pivot）＋ 11 個完全獨立裝備圖層（已視覺實測精準校正！）
+## 結構重點：雙手與頭部都掛在 TorsoPivot 下，呼吸與跑步跳動時肩膀完全不會脫臼；
+## 右手上臂收在衣服袖口內層，武器與手套自然落在最外層。
 
 const CHAR_PATH := "res://assets/character/"
 
@@ -12,6 +13,7 @@ var arm_back_pivot: Node2D
 var arm_front_pivot: Node2D
 var leg_back_pivot: Node2D
 var leg_front_pivot: Node2D
+var cape_sp: Sprite2D
 
 # 所有素體節點（換皮膚色時統一改 modulate）
 var base_sprites: Array[Sprite2D] = []
@@ -45,12 +47,12 @@ var dash_active: bool = false
 # 獨立臉部自動眨眼計時器
 var blink_timer: float = 2.8
 var is_blinking: bool = false
-var face_override: String = "" # 空字串表示使用 GameState.equipped["face"]
+var face_override: String = ""
 
 var _tex_cache: Dictionary = {}
 
 func _ready() -> void:
-	scale = Vector2(0.46, 0.46) # 讓高解析 360px 原畫零件縮放成超精緻 1280x720 遊戲大小！
+	scale = Vector2(0.46, 0.46)
 	_build_modular_rig()
 	_connect_state()
 	refresh_all_slots()
@@ -73,113 +75,115 @@ func _make_sprite(node_name: String, tex_rel: String, pos: Vector2, z: int, flip
 	sp.texture = _load_tex(tex_rel)
 	sp.position = pos
 	sp.z_index = z
+	sp.z_as_relative = false
 	sp.flip_h = flip_h
 	return sp
 
 func _build_modular_rig() -> void:
-	# 1. 披風（最底層）
-	var cape_sp := _make_sprite("CapeSlot", "cape/cloud.png", Vector2(-28, -86), 0)
-	add_child(cape_sp)
-	layer_nodes["cape"] = [cape_sp]
-
-	# 2. 左手關節（遠端手：素體左手 ＋ 盾牌）
-	arm_back_pivot = Node2D.new()
-	arm_back_pivot.name = "BackArmPivot"
-	arm_back_pivot.position = Vector2(-24, -124)
-	add_child(arm_back_pivot)
-
-	var arm_back_base := _make_sprite("ArmBackBase", "base/arm.png", Vector2(-12, 22), 1)
-	arm_back_pivot.add_child(arm_back_base)
-	base_sprites.append(arm_back_base)
-
-	var shield_sp := _make_sprite("ShieldSlot", "shield/pineapple_shield.png", Vector2(-24, 34), 2)
-	arm_back_pivot.add_child(shield_sp)
-	layer_nodes["shield"] = [shield_sp]
-
-	# 3. 左腳關節（素體左腳 ＋ 左鞋）
+	# 1. 左腳關節（掛在 Rig 腳底原點上方）
 	leg_back_pivot = Node2D.new()
 	leg_back_pivot.name = "BackLegPivot"
-	leg_back_pivot.position = Vector2(-14, -78)
+	leg_back_pivot.position = Vector2(-12, -56)
 	add_child(leg_back_pivot)
 
-	var leg_back_base := _make_sprite("LegBackBase", "base/leg.png", Vector2(0, 26), 3)
+	var leg_back_base := _make_sprite("LegBackBase", "base/leg.png", Vector2(0, 22), 3)
 	leg_back_pivot.add_child(leg_back_base)
 	base_sprites.append(leg_back_base)
 
-	var shoe_back_sp := _make_sprite("ShoeBackSlot", "shoes/boots.png", Vector2(4, 52), 4)
+	var shoe_back_sp := _make_sprite("ShoeBackSlot", "shoes/boots.png", Vector2(4, 42), 4)
 	leg_back_pivot.add_child(shoe_back_sp)
 
-	# 4. 右腳關節（素體右腳 ＋ 右鞋）
+	# 2. 右腳關節
 	leg_front_pivot = Node2D.new()
 	leg_front_pivot.name = "FrontLegPivot"
-	leg_front_pivot.position = Vector2(14, -76)
+	leg_front_pivot.position = Vector2(12, -56)
 	add_child(leg_front_pivot)
 
-	var leg_front_base := _make_sprite("LegFrontBase", "base/leg.png", Vector2(0, 26), 5)
+	var leg_front_base := _make_sprite("LegFrontBase", "base/leg.png", Vector2(0, 22), 5)
 	leg_front_pivot.add_child(leg_front_base)
 	base_sprites.append(leg_front_base)
 
-	var shoe_front_sp := _make_sprite("ShoeFrontSlot", "shoes/boots.png", Vector2(4, 52), 6)
+	var shoe_front_sp := _make_sprite("ShoeFrontSlot", "shoes/boots.png", Vector2(4, 42), 6)
 	leg_front_pivot.add_child(shoe_front_sp)
 	layer_nodes["shoes"] = [shoe_back_sp, shoe_front_sp]
 
-	# 5. 軀幹關節（素體身 ＋ 褲子 ＋ 衣服 ＋ 頭部關節）
+	# 3. 軀幹關節（呼吸、跑步跳躍中心！披風、雙手、頭部都掛在此下，肩膀永不脫臼！）
 	torso_pivot = Node2D.new()
 	torso_pivot.name = "TorsoPivot"
-	torso_pivot.position = Vector2(0, -104)
+	torso_pivot.position = Vector2(0, -88)
 	add_child(torso_pivot)
 
+	# 3a. 披風（最底層）
+	cape_sp = _make_sprite("CapeSlot", "cape/cloud.png", Vector2(-28, 12), 0)
+	torso_pivot.add_child(cape_sp)
+	layer_nodes["cape"] = [cape_sp]
+
+	# 3b. 左手關節（遠端手：素體左手 ＋ 盾牌）
+	arm_back_pivot = Node2D.new()
+	arm_back_pivot.name = "BackArmPivot"
+	arm_back_pivot.position = Vector2(-20, -18)
+	torso_pivot.add_child(arm_back_pivot)
+
+	var arm_back_base := _make_sprite("ArmBackBase", "base/arm.png", Vector2(-10, 18), 1)
+	arm_back_pivot.add_child(arm_back_base)
+	base_sprites.append(arm_back_base)
+
+	var shield_sp := _make_sprite("ShieldSlot", "shield/pineapple_shield.png", Vector2(-18, 24), 2)
+	arm_back_pivot.add_child(shield_sp)
+	layer_nodes["shield"] = [shield_sp]
+
+	# 3c. 素體身體 ＋ 褲子 ＋ 衣服
 	var body_base := _make_sprite("BodyBase", "base/body.png", Vector2(0, 0), 7)
 	torso_pivot.add_child(body_base)
 	base_sprites.append(body_base)
 
-	var pants_sp := _make_sprite("PantsSlot", "pants/shorts.png", Vector2(0, 26), 8)
+	var pants_sp := _make_sprite("PantsSlot", "pants/shorts.png", Vector2(0, 24), 8)
 	torso_pivot.add_child(pants_sp)
 	layer_nodes["pants"] = [pants_sp]
 
-	var top_sp := _make_sprite("TopSlot", "top/tshirt.png", Vector2(-1, 2), 10)
+	var top_sp := _make_sprite("TopSlot", "top/tshirt.png", Vector2(0, -2), 11)
 	torso_pivot.add_child(top_sp)
 	layer_nodes["top"] = [top_sp]
 
-	# 5b. 頭部關節（掛在軀幹上：無五官素體頭 ＋ 獨立臉 ＋ 獨立髮型 ＋ 獨立頭盔草帽）
-	head_pivot = Node2D.new()
-	head_pivot.name = "HeadPivot"
-	head_pivot.position = Vector2(0, -44)
-	torso_pivot.add_child(head_pivot)
-
-	var head_base := _make_sprite("HeadBase", "base/head.png", Vector2(0, -40), 12)
-	head_pivot.add_child(head_base)
-	base_sprites.append(head_base)
-
-	var face_sp := _make_sprite("FaceSlot", "face/normal.png", Vector2(4, -24), 13)
-	head_pivot.add_child(face_sp)
-	layer_nodes["face"] = [face_sp]
-
-	var hair_sp := _make_sprite("HairSlot", "hair/chestnut.png", Vector2(-3, -48), 14)
-	head_pivot.add_child(hair_sp)
-	layer_nodes["hair"] = [hair_sp]
-
-	var helmet_sp := _make_sprite("HelmetSlot", "helmet/straw_hat.png", Vector2(-2, -102), 15)
-	head_pivot.add_child(helmet_sp)
-	layer_nodes["helmet"] = [helmet_sp]
-
-	# 6. 右手關節（持武手：素體右手 ＋ 手套 ＋ 獨立武器）
+	# 3d. 右手關節（素體上臂 z=9 收進袖口內側、手套 z=10、武器 z=16 在最前方！）
 	arm_front_pivot = Node2D.new()
 	arm_front_pivot.name = "FrontArmPivot"
-	arm_front_pivot.position = Vector2(22, -120)
-	add_child(arm_front_pivot)
+	arm_front_pivot.position = Vector2(16, -14)
+	torso_pivot.add_child(arm_front_pivot)
 
-	var arm_front_base := _make_sprite("ArmFrontBase", "base/arm.png", Vector2(14, 22), 9, true)
+	var arm_front_base := _make_sprite("ArmFrontBase", "base/arm.png", Vector2(10, 18), 9, true)
 	arm_front_pivot.add_child(arm_front_base)
 	base_sprites.append(arm_front_base)
 
-	var glove_sp := _make_sprite("GloveSlot", "gloves/leather.png", Vector2(22, 42), 11)
+	var glove_sp := _make_sprite("GloveSlot", "gloves/leather.png", Vector2(14, 28), 10)
 	arm_front_pivot.add_child(glove_sp)
 	layer_nodes["gloves"] = [glove_sp]
 
-	var weapon_sp := _make_sprite("WeaponSlot", "weapon/folded_newspaper.png", Vector2(62, -4), 16)
+	var weapon_sp := _make_sprite("WeaponSlot", "weapon/folded_newspaper.png", Vector2(48, -6), 16)
 	arm_front_pivot.add_child(weapon_sp)
 	layer_nodes["weapon"] = [weapon_sp]
+
+	# 3e. 頭部關節（無五官素體頭朝右 ＋ 獨立臉 ＋ 獨立髮型 ＋ 獨立頭盔草帽）
+	head_pivot = Node2D.new()
+	head_pivot.name = "HeadPivot"
+	head_pivot.position = Vector2(0, -34)
+	torso_pivot.add_child(head_pivot)
+
+	var head_base := _make_sprite("HeadBase", "base/head.png", Vector2(0, -48), 12)
+	head_pivot.add_child(head_base)
+	base_sprites.append(head_base)
+
+	var face_sp := _make_sprite("FaceSlot", "face/normal.png", Vector2(2, -32), 13)
+	head_pivot.add_child(face_sp)
+	layer_nodes["face"] = [face_sp]
+
+	var hair_sp := _make_sprite("HairSlot", "hair/chestnut.png", Vector2(2, -58), 14)
+	head_pivot.add_child(hair_sp)
+	layer_nodes["hair"] = [hair_sp]
+
+	var helmet_sp := _make_sprite("HelmetSlot", "helmet/straw_hat.png", Vector2(0, -108), 15)
+	head_pivot.add_child(helmet_sp)
+	layer_nodes["helmet"] = [helmet_sp]
 
 	layer_nodes["base"] = base_sprites
 
@@ -241,13 +245,12 @@ func apply_slot(slot: String, item_id: String) -> void:
 		if n is Sprite2D:
 			n.texture = tex
 			n.visible = layer_enabled.get(slot, true) and tex != null
-			# 微調不同鞋款與衣服的精準位置
 			if slot == "shoes":
-				n.position = Vector2(6, 56) if item_id == "slippers" else Vector2(4, 52)
+				n.position = Vector2(6, 46) if item_id == "slippers" else Vector2(4, 42)
 			elif slot == "top":
-				n.position = Vector2(0, 4) if item_id == "adventurer" else Vector2(-1, 2)
+				n.position = Vector2(0, -4) if item_id == "adventurer" else Vector2(0, -2)
 			elif slot == "hair":
-				n.position = Vector2(-2, -46) if item_id == "twintail" else Vector2(-3, -48)
+				n.position = Vector2(0, -56) if item_id == "twintail" else Vector2(2, -58)
 
 func trigger_attack() -> void:
 	attack_progress = 1.0
@@ -274,7 +277,6 @@ func _update_face_expression(delta: float) -> void:
 		face_override = ""
 		apply_slot("face", GameState.equipped.get("face", "normal"))
 
-	# 只有在普通表情時自動眨眼
 	if GameState.equipped.get("face", "normal") == "normal":
 		blink_timer -= delta
 		if blink_timer <= 0.0:
@@ -287,64 +289,60 @@ func _update_face_expression(delta: float) -> void:
 				apply_slot("face", "normal")
 
 func _update_pivot_animation(delta: float) -> void:
-	# 1. 基礎呼吸與跑步節奏
-	var breath := sin(anim_time * 3.4) * 3.0
-	var run_phase := anim_time * 13.5
+	var breath := sin(anim_time * 3.4) * 2.5
+	var run_phase := anim_time * 13.0
 
 	if is_grounded:
 		if is_moving:
 			var stride := sin(run_phase)
-			var hop := absf(cos(run_phase)) * 7.0
-			torso_pivot.position = Vector2(0, -104 - hop)
+			var hop := absf(cos(run_phase)) * 6.5
+			torso_pivot.position = Vector2(0, -88 - hop)
 			torso_pivot.rotation = 0.06
 			head_pivot.rotation = -0.04 + sin(run_phase * 2.0) * 0.03
-			leg_front_pivot.rotation = stride * 0.58
-			leg_back_pivot.rotation = -stride * 0.58
-			arm_back_pivot.rotation = stride * 0.48
-			arm_front_pivot.rotation = -stride * 0.42
+			leg_front_pivot.rotation = stride * 0.50
+			leg_back_pivot.rotation = -stride * 0.50
+			arm_back_pivot.rotation = stride * 0.42
+			arm_front_pivot.rotation = -stride * 0.36
 		else:
-			torso_pivot.position = Vector2(0, -104 + breath)
+			torso_pivot.position = Vector2(0, -88 + breath)
 			torso_pivot.rotation = 0.0
 			head_pivot.rotation = sin(anim_time * 1.8) * 0.025
 			leg_front_pivot.rotation = lerpf(leg_front_pivot.rotation, 0.0, delta * 14.0)
 			leg_back_pivot.rotation = lerpf(leg_back_pivot.rotation, 0.0, delta * 14.0)
-			arm_back_pivot.rotation = sin(anim_time * 3.4) * 0.06
-			arm_front_pivot.rotation = -sin(anim_time * 3.4) * 0.06
+			arm_back_pivot.rotation = sin(anim_time * 3.4) * 0.05
+			arm_front_pivot.rotation = -sin(anim_time * 3.4) * 0.05
 	else:
-		# 跳躍與落下姿勢
-		var jump_tilt := clampf(vertical_vel * 0.0004, -0.22, 0.22)
-		torso_pivot.position = Vector2(0, -108)
-		torso_pivot.rotation = jump_tilt * 0.4
-		leg_front_pivot.rotation = -0.35 if vertical_vel < 0.0 else 0.25
-		leg_back_pivot.rotation = 0.35 if vertical_vel < 0.0 else -0.22
-		arm_back_pivot.rotation = -0.45
-		arm_front_pivot.rotation = -0.35
+		var jump_tilt := clampf(vertical_vel * 0.00035, -0.18, 0.18)
+		torso_pivot.position = Vector2(0, -92)
+		torso_pivot.rotation = jump_tilt * 0.35
+		leg_front_pivot.rotation = -0.32 if vertical_vel < 0.0 else 0.22
+		leg_back_pivot.rotation = 0.32 if vertical_vel < 0.0 else -0.20
+		arm_back_pivot.rotation = -0.38
+		arm_front_pivot.rotation = -0.30
 
-	# 披風隨移動輕擺
-	var cape_sp: Sprite2D = layer_nodes["cape"][0]
-	cape_sp.rotation = sin(anim_time * (12.0 if is_moving else 3.2)) * (0.14 if is_moving else 0.04) + (0.18 if is_moving else 0.0)
+	cape_sp.rotation = sin(anim_time * (12.0 if is_moving else 3.2)) * (0.12 if is_moving else 0.04) + (0.16 if is_moving else 0.0)
 
-	# 2. 揮擊動作覆蓋（摺疊報紙／路邊樹枝 120° 俐落揮砍！）
+	# 揮擊動作（摺疊報紙／路邊樹枝 120° 揮砍）
 	if attack_progress > 0.0:
 		attack_progress = maxf(0.0, attack_progress - delta * 4.8)
 		var t := 1.0 - attack_progress
 		if t < 0.25:
-			arm_front_pivot.rotation = lerpf(0.0, -1.35, t / 0.25)
+			arm_front_pivot.rotation = lerpf(0.0, -1.25, t / 0.25)
 		else:
-			arm_front_pivot.rotation = lerpf(-1.35, 0.95, (t - 0.25) / 0.75)
-		torso_pivot.rotation += 0.12 * sin(t * PI)
+			arm_front_pivot.rotation = lerpf(-1.25, 0.92, (t - 0.25) / 0.75)
+		torso_pivot.rotation += 0.10 * sin(t * PI)
 
-	# 3. 丟石頭動作覆蓋
+	# 丟石頭
 	if throw_progress > 0.0:
 		throw_progress = maxf(0.0, throw_progress - delta * 4.2)
 		var t := 1.0 - throw_progress
-		arm_front_pivot.rotation = lerpf(-1.6, 0.45, t)
+		arm_front_pivot.rotation = lerpf(-1.45, 0.42, t)
 
-	# 4. 吐口水動作覆蓋（頭先微仰再往前傾「呸！」）
+	# 吐口水
 	if spit_progress > 0.0:
 		spit_progress = maxf(0.0, spit_progress - delta * 2.6)
 		var t := 1.0 - spit_progress
 		if t < 0.3:
-			head_pivot.rotation = lerpf(0.0, -0.25, t / 0.3)
+			head_pivot.rotation = lerpf(0.0, -0.22, t / 0.3)
 		else:
-			head_pivot.rotation = lerpf(-0.25, 0.22, (t - 0.3) / 0.7)
+			head_pivot.rotation = lerpf(-0.22, 0.22, (t - 0.3) / 0.7)
