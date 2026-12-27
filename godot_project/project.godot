@@ -6,8 +6,8 @@ config_version=5
 [application]
 
 config/name="雲霧島之歌 — Song of Cloud Mist Island"
-config/description="七分奇幻童話 × 三分台灣幽默 — 2D 橫向卷軸動作 RPG（第 1 步：11 層紙娃娃與三層視差展示）"
-run/main_scene="res://maps/Step1Showcase.tscn"
+config/description="明亮奇幻童話 3D 轉像素 ARPG — 方案 A (Q 版 3 頭身) vs 方案 B (修長 4.5 頭身) 即時動作與換裝實測"
+run/main_scene="res://scenes/FairytalePixelShowcase.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 
 [autoload]
