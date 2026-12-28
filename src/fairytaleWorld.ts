@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { stylizeStorybookMaterials } from './heroRig';
+import { TimeOfDay } from './pixelPipeline';
 
 export interface WorldCollider {
   x: number;
@@ -39,11 +40,18 @@ export interface LootDrop {
 }
 
 const LOOT_NAMES: Record<LootDrop['rarity'], string[]> = {
-  magic: ['晨露微光長劍', '翡翠草葉護盾', '微風精靈短靴'],
-  rare: ['雲霧騎士大劍', '星輝織夢法杖', '日光鍛造羽盔'],
-  legendary: ['★ 太陽花誓約聖劍', '★ 永晝晨星王冠', '★ 彩虹雙刃聖斧'],
+  magic: ['晨露微光長劍', '翡翠草葉短刃', '微風羽毛頭飾'],
+  rare: ['雲霧騎士大劍', '星輝織夢法杖', '聖光祈禱聖典'],
+  legendary: ['★ 太陽花誓約聖劍', '★ 永晝星辰魔杖', '★ 軟綿綿傳說金枕頭'],
 };
 
+/**
+ * Handcrafted 270p-friendly sunlit fairytale ground texture:
+ * - Soft organic meadow grass with subtle dappled shading & wildflower specks
+ * - Natural artisan radial flagstone plaza (no harsh giant checkerboard blocks!)
+ * - Warm dirt footpath with stepping stones leading east to the hunting meadow
+ * - Shimmering azure fairy pond with lily pads on the south-west
+ */
 function createFairytaleGroundTexture(): THREE.CanvasTexture {
   const size = 512;
   const canvas = document.createElement('canvas');
@@ -51,91 +59,148 @@ function createFairytaleGroundTexture(): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  // Sunlit fairytale meadow base
-  ctx.fillStyle = '#79be5b';
-  ctx.fillRect(0, 0, size, size);
-
-  // Pixel grass dither tufts (seeded deterministic)
-  let seed = 4219;
+  let seed = 8821;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
 
-  for (let i = 0; i < 2400; i++) {
-    const x = Math.floor(rand() * 128) * 4;
-    const y = Math.floor(rand() * 128) * 4;
-    const r = rand();
-    if (r < 0.42) ctx.fillStyle = '#6bb150';
-    else if (r < 0.78) ctx.fillStyle = '#8ccf68';
-    else if (r < 0.9) ctx.fillStyle = '#9dde76';
-    else if (r < 0.96) ctx.fillStyle = '#fef08a'; // tiny buttercup flower
-    else ctx.fillStyle = '#fbcfe8'; // tiny pink petal flower
-    ctx.fillRect(x, y, 4, 4);
+  // 1. Lush sunlit fairytale meadow base
+  ctx.fillStyle = '#73bb59';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle organic meadow color patches (gives cozy painted depth without visual noise)
+  for (let i = 0; i < 65; i++) {
+    const px = rand() * size;
+    const py = rand() * size;
+    const r = 18 + rand() * 34;
+    ctx.fillStyle = rand() < 0.5 ? 'rgba(139, 206, 98, 0.35)' : 'rgba(92, 162, 74, 0.28)';
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Warm cream cobblestone plaza in the center
+  // Fine pixel grass blades & tiny fairytale daisies
+  for (let i = 0; i < 2800; i++) {
+    const x = Math.floor(rand() * 256) * 2;
+    const y = Math.floor(rand() * 256) * 2;
+    const r = rand();
+    if (r < 0.45) ctx.fillStyle = '#62a94c';
+    else if (r < 0.84) ctx.fillStyle = '#86cb64';
+    else if (r < 0.93) ctx.fillStyle = '#a3df7c';
+    else if (r < 0.965) ctx.fillStyle = '#fef08a'; // buttercup
+    else if (r < 0.988) ctx.fillStyle = '#ffffff'; // white daisy
+    else ctx.fillStyle = '#fbcfe8'; // sakura flower
+    ctx.fillRect(x, y, 2, 2);
+  }
+
   const cx = size * 0.5;
   const cy = size * 0.5;
-  const drawCobbleCircle = (centerX: number, centerY: number, radius: number) => {
-    for (let y = Math.floor(centerY - radius); y < centerY + radius; y += 4) {
-      for (let x = Math.floor(centerX - radius); x < centerX + radius; x += 4) {
-        const dx = x - centerX;
-        const dy = y - centerY;
-        const dist = Math.hypot(dx, dy);
-        if (dist > radius) continue;
-        if (dist > radius - 8 && rand() < 0.45) continue;
-        // Brick/cobble grid
-        const row = Math.floor(y / 12);
-        const col = Math.floor((x + (row % 2) * 8) / 16);
-        const mortar = y % 12 < 4 || (x + (row % 2) * 8) % 16 < 4;
-        if (mortar) {
-          ctx.fillStyle = '#b49c7c';
-        } else {
-          const hash = ((row * 31 + col * 17) & 7) / 7;
-          ctx.fillStyle = hash < 0.33 ? '#e8d7b7' : hash < 0.66 ? '#dfcaa5' : '#efe1c4';
-        }
-        ctx.fillRect(x, y, 4, 4);
-      }
+
+  // 2. Warm sandy dirt paths radiating north, south, and east (to monster meadow)
+  const drawSoftPath = (x0: number, y0: number, x1: number, y1: number, radius: number) => {
+    for (let t = 0; t <= 1; t += 0.014) {
+      const px = x0 + (x1 - x0) * t + Math.sin(t * Math.PI * 2) * 6;
+      const py = y0 + (y1 - y0) * t + Math.cos(t * Math.PI * 1.5) * 4;
+      ctx.fillStyle = '#c8b083';
+      ctx.beginPath();
+      ctx.arc(px, py, radius + 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#dfd0a9';
+      ctx.beginPath();
+      ctx.arc(px, py, radius - 2, 0, Math.PI * 2);
+      ctx.fill();
     }
   };
-  drawCobbleCircle(cx, cy, 118);
+  drawSoftPath(cx + 85, cy + 4, size - 18, cy + 22, 18);
+  drawSoftPath(cx, cy - 82, cx - 22, 34, 16);
+  drawSoftPath(cx, cy + 84, cx + 10, size - 22, 15);
 
-  // Warm sandy fairytale paths radiating east (to hunting meadow) and north/south
-  const drawPath = (x0: number, y0: number, x1: number, y1: number, halfW: number) => {
-    for (let t = 0; t <= 1; t += 0.015) {
-      const px = x0 + (x1 - x0) * t;
-      const py = y0 + (y1 - y0) * t;
-      for (let oy = -halfW; oy <= halfW; oy += 4) {
-        for (let ox = -halfW; ox <= halfW; ox += 4) {
-          if (ox * ox + oy * oy > halfW * halfW) continue;
-          const gx = Math.floor((px + ox) / 4) * 4;
-          const gy = Math.floor((py + oy) / 4) * 4;
-          ctx.fillStyle = rand() < 0.5 ? '#e2c99b' : '#d8ba88';
-          ctx.fillRect(gx, gy, 4, 4);
-        }
+  // 3. Natural artisan fairytale plaza (soft warm stone ring with delicate mortar & mossy edge)
+  ctx.fillStyle = '#b49e7e';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 114, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#dfd1b6';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 108, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Concentric storybook flagstone rings (subtle, warm, never harsh!)
+  const ringRadii = [28, 48, 68, 88, 106];
+  ctx.strokeStyle = 'rgba(138, 116, 90, 0.42)';
+  ctx.lineWidth = 2;
+  for (const r of ringRadii) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const segs = Math.max(8, Math.round(r * 0.42));
+    for (let s = 0; s < segs; s++) {
+      const a = (s / segs) * Math.PI * 2 + (r * 0.07);
+      const rIn = r - 18;
+      // Gently tint individual flagstones
+      if (rand() < 0.48) {
+        ctx.fillStyle = rand() < 0.5 ? 'rgba(248, 240, 222, 0.32)' : 'rgba(196, 175, 142, 0.25)';
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(a + 0.1) * (r - 9), cy + Math.sin(a + 0.1) * (r - 9), 6, 0, Math.PI * 2);
+        ctx.fill();
       }
-    }
-  };
-  drawPath(cx + 80, cy, size - 24, cy + 28, 22);
-  drawPath(cx, cy - 88, cx - 28, 36, 20);
-  drawPath(cx, cy + 88, cx + 10, size - 24, 18);
-
-  // Sparkling azure fairy pond on the south-west corner
-  const px = cx - 145;
-  const py = cy + 125;
-  for (let y = py - 52; y < py + 52; y += 4) {
-    for (let x = px - 64; x < px + 64; x += 4) {
-      const nx = (x - px) / 56;
-      const ny = (y - py) / 42;
-      const d = nx * nx + ny * ny;
-      if (d > 1.0) continue;
-      if (d > 0.8) ctx.fillStyle = '#c9b38c';
-      else if (d > 0.62) ctx.fillStyle = '#7dd3fc';
-      else ctx.fillStyle = rand() < 0.08 ? '#e0f2fe' : '#38bdf8';
-      ctx.fillRect(x, y, 4, 4);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * Math.max(10, rIn), cy + Math.sin(a) * Math.max(10, rIn));
+      ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+      ctx.stroke();
     }
   }
+
+  // Mossy clover tufts creeping slightly onto the plaza border
+  for (let i = 0; i < 55; i++) {
+    const a = rand() * Math.PI * 2;
+    const r = 104 + rand() * 12;
+    ctx.fillStyle = rand() < 0.5 ? '#6db654' : '#85ca66';
+    ctx.fillRect(Math.floor(cx + Math.cos(a) * r), Math.floor(cy + Math.sin(a) * r), 4, 4);
+  }
+
+  // Stepping stones along east trail
+  for (let i = 0; i < 12; i++) {
+    const sx = cx + 118 + i * 11;
+    const sy = cy + 6 + Math.sin(i * 0.6) * 9;
+    ctx.fillStyle = '#ede2c8';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 5, 3.5, rand(), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 4. Sparkling azure fairy pond on the south-west corner with lily pads
+  const px = cx - 140;
+  const py = cy + 122;
+  ctx.fillStyle = '#c4ae86';
+  ctx.beginPath();
+  ctx.ellipse(px, py, 56, 40, -0.15, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#53c8f5';
+  ctx.beginPath();
+  ctx.ellipse(px, py, 48, 33, -0.15, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.beginPath();
+  ctx.ellipse(px + 2, py + 2, 38, 24, -0.15, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Pond sparkles & lily pads
+  ctx.fillStyle = '#e0f2fe';
+  ctx.fillRect(px - 18, py - 8, 8, 2);
+  ctx.fillRect(px + 6, py + 6, 10, 2);
+  ctx.fillRect(px - 6, py + 12, 6, 2);
+
+  ctx.fillStyle = '#4ade80';
+  ctx.beginPath();
+  ctx.arc(px - 22, py + 6, 5, 0, Math.PI * 2);
+  ctx.arc(px + 20, py - 8, 4.5, 0, Math.PI * 2);
+  ctx.fill();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.magFilter = THREE.NearestFilter;
@@ -194,49 +259,52 @@ export class FairytaleWorld {
   public readonly loots: LootDrop[] = [];
   public readonly bonfireLight: THREE.PointLight;
 
+  private hemiLight: THREE.HemisphereLight;
+  private sunLight: THREE.DirectionalLight;
+  private fillLight: THREE.DirectionalLight;
+  private lanternLights: THREE.PointLight[] = [];
+  private lanternOrbs: THREE.Mesh[] = [];
   private petalParticles: THREE.Points;
   private emberParticles: THREE.Points;
-  private emberBase = new THREE.Vector3(0, 0.7, -3.2);
+  private emberBase = new THREE.Vector3(0, 0.7, -3.4);
   private nextEnemyId = 1;
   private nextLootId = 1;
-  private enemyTemplates: { frog?: { scene: THREE.Group; anims: THREE.AnimationClip[] }; spider?: { scene: THREE.Group; anims: THREE.AnimationClip[] } } = {};
+  private enemyTemplates: {
+    frog?: { scene: THREE.Group; anims: THREE.AnimationClip[] };
+    spider?: { scene: THREE.Group; anims: THREE.AnimationClip[] };
+  } = {};
   private scene: THREE.Scene;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
 
-    // Bright fairytale sky & gentle atmospheric haze
     scene.background = new THREE.Color('#a7e4f8');
     scene.fog = new THREE.Fog('#c7f0f9', 36, 72);
 
-    // Warm sunlit lighting (Key Sun + Sky Hemisphere + Soft Fill)
-    const hemi = new THREE.HemisphereLight('#fffdf0', '#69a667', 1.15);
-    scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight('#fffdf0', '#69a667', 1.22);
+    scene.add(this.hemiLight);
 
-    const sun = new THREE.DirectionalLight('#fff4d4', 1.95);
-    sun.position.set(16, 28, 12);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.near = 4;
-    sun.shadow.camera.far = 65;
-    sun.shadow.camera.left = -24;
-    sun.shadow.camera.right = 24;
-    sun.shadow.camera.top = 24;
-    sun.shadow.camera.bottom = -24;
-    sun.shadow.bias = -0.0012;
-    scene.add(sun);
+    this.sunLight = new THREE.DirectionalLight('#fff4d4', 1.95);
+    this.sunLight.position.set(16, 28, 12);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 4;
+    this.sunLight.shadow.camera.far = 65;
+    this.sunLight.shadow.camera.left = -24;
+    this.sunLight.shadow.camera.right = 24;
+    this.sunLight.shadow.camera.top = 24;
+    this.sunLight.shadow.camera.bottom = -24;
+    this.sunLight.shadow.bias = -0.0012;
+    scene.add(this.sunLight);
 
-    // Subtle cool sky rim light from opposite side for crisp storybook shading
-    const fill = new THREE.DirectionalLight('#93c5fd', 0.45);
-    fill.position.set(-14, 12, -14);
-    scene.add(fill);
+    this.fillLight = new THREE.DirectionalLight('#93c5fd', 0.48);
+    this.fillLight.position.set(-14, 12, -14);
+    scene.add(this.fillLight);
 
-    // Warm flickering village bonfire light
-    this.bonfireLight = new THREE.PointLight('#ff9b3d', 3.4, 11, 1.6);
+    this.bonfireLight = new THREE.PointLight('#ff9b3d', 3.4, 12, 1.5);
     this.bonfireLight.position.set(this.emberBase.x, 1.6, this.emberBase.z);
     scene.add(this.bonfireLight);
 
-    // Ground plane with handcrafted sunlit pixel meadow + cobblestone plaza
     const groundTex = createFairytaleGroundTexture();
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(52, 52),
@@ -251,7 +319,7 @@ export class FairytaleWorld {
     scene.add(ground);
 
     // Floating sunlit blossom petals
-    const petalCount = 70;
+    const petalCount = 72;
     const petalPos = new Float32Array(petalCount * 3);
     for (let i = 0; i < petalCount; i++) {
       petalPos[i * 3] = (Math.random() - 0.5) * 34;
@@ -266,7 +334,7 @@ export class FairytaleWorld {
     );
     scene.add(this.petalParticles);
 
-    // Bonfire pixel embers
+    // Bonfire embers
     const emberCount = 18;
     const emberPos = new Float32Array(emberCount * 3);
     for (let i = 0; i < emberCount; i++) {
@@ -281,6 +349,81 @@ export class FairytaleWorld {
       new THREE.PointsMaterial({ color: '#fde047', size: 0.26, sizeAttenuation: false })
     );
     scene.add(this.emberParticles);
+  }
+
+  private addLanternPost(x: number, z: number): void {
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.11, 2.35, 6),
+      new THREE.MeshStandardMaterial({ color: '#6b4c35', roughness: 0.9 })
+    );
+    pole.position.y = 1.17;
+    pole.castShadow = true;
+    group.add(pole);
+
+    const cap = new THREE.Mesh(
+      new THREE.ConeGeometry(0.32, 0.28, 6),
+      new THREE.MeshStandardMaterial({ color: '#4c3845', roughness: 0.85 })
+    );
+    cap.position.y = 2.48;
+    group.add(cap);
+
+    const orb = new THREE.Mesh(
+      new THREE.BoxGeometry(0.26, 0.34, 0.26),
+      new THREE.MeshBasicMaterial({ color: '#fde68a' })
+    );
+    orb.position.y = 2.22;
+    group.add(orb);
+    this.lanternOrbs.push(orb);
+
+    const pt = new THREE.PointLight('#ffb84d', 0.8, 9.5, 1.6);
+    pt.position.set(x, 2.2, z);
+    this.scene.add(pt);
+    this.lanternLights.push(pt);
+
+    this.scene.add(group);
+    this.colliders.push({ x, z, r: 0.35 });
+  }
+
+  public setTimeOfDay(tod: TimeOfDay): void {
+    if (tod === 'day') {
+      this.scene.background = new THREE.Color('#a7e4f8');
+      this.scene.fog = new THREE.Fog('#c7f0f9', 36, 72);
+      this.hemiLight.color.set('#fffdf0');
+      this.hemiLight.groundColor.set('#69a667');
+      this.hemiLight.intensity = 1.22;
+      this.sunLight.color.set('#fff4d4');
+      this.sunLight.intensity = 1.95;
+      this.fillLight.color.set('#93c5fd');
+      this.fillLight.intensity = 0.48;
+      this.lanternLights.forEach((l) => (l.intensity = 0.7));
+      this.lanternOrbs.forEach((o) => (o.material as THREE.MeshBasicMaterial).color.set('#fef3c7'));
+    } else if (tod === 'sunset') {
+      this.scene.background = new THREE.Color('#f7b277');
+      this.scene.fog = new THREE.Fog('#f9c68e', 34, 68);
+      this.hemiLight.color.set('#ffe0b5');
+      this.hemiLight.groundColor.set('#7a5b6e');
+      this.hemiLight.intensity = 0.95;
+      this.sunLight.color.set('#ff9b54');
+      this.sunLight.intensity = 1.75;
+      this.fillLight.color.set('#a78bfa');
+      this.fillLight.intensity = 0.42;
+      this.lanternLights.forEach((l) => (l.intensity = 2.6));
+      this.lanternOrbs.forEach((o) => (o.material as THREE.MeshBasicMaterial).color.set('#fde047'));
+    } else {
+      this.scene.background = new THREE.Color('#1c2340');
+      this.scene.fog = new THREE.Fog('#232b4d', 30, 62);
+      this.hemiLight.color.set('#7aa2f7');
+      this.hemiLight.groundColor.set('#252a45');
+      this.hemiLight.intensity = 0.58;
+      this.sunLight.color.set('#93c5fd');
+      this.sunLight.intensity = 0.52;
+      this.fillLight.color.set('#6366f1');
+      this.fillLight.intensity = 0.28;
+      this.lanternLights.forEach((l) => (l.intensity = 4.6));
+      this.lanternOrbs.forEach((o) => (o.material as THREE.MeshBasicMaterial).color.set('#facc15'));
+    }
   }
 
   public async loadProps(loader: GLTFLoader): Promise<void> {
@@ -320,25 +463,26 @@ export class FairytaleWorld {
       loader.loadAsync('./models/enemies/Spider.glb'),
     ]);
 
-    // Cozy fairytale town perimeter framing the open cobblestone square
     placeNormalized(this.scene, inn.scene, 6.2, -9.2, -9.2, Math.PI * 0.18, this.colliders, 3.2);
     placeNormalized(this.scene, house1.scene, 5.2, -13.2, -2.5, Math.PI * 0.45, this.colliders, 2.6);
     placeNormalized(this.scene, blacksmith.scene, 5.4, 2.8, -11.4, -Math.PI * 0.08, this.colliders, 2.8);
     placeNormalized(this.scene, mill.scene, 8.2, 11.4, -10.8, -Math.PI * 0.25, this.colliders, 2.8);
     placeNormalized(this.scene, house2.scene, 5.0, -11.8, 7.6, Math.PI * 0.72, this.colliders, 2.5);
 
-    // Plaza centerpiece & market charm
     placeNormalized(this.scene, bonfire.scene, 1.35, this.emberBase.x, this.emberBase.z, 0, this.colliders, 0.95);
-    placeNormalized(this.scene, market.scene, 2.9, -5.8, -3.4, Math.PI * 0.25, this.colliders, 1.5);
+    placeNormalized(this.scene, market.scene, 2.9, -6.0, -3.5, Math.PI * 0.25, this.colliders, 1.5);
     placeNormalized(this.scene, gazebo.scene, 4.1, -7.2, 6.4, Math.PI * 0.1, this.colliders, 1.7);
 
-    // Barrels & cozy wooden fences
-    placeNormalized(this.scene, barrel.scene, 1.0, -4.1, -4.6, 0.4, this.colliders, 0.5);
-    placeNormalized(this.scene, barrel.scene, 0.92, -3.5, -4.1, 1.1, this.colliders, 0.45);
-    placeNormalized(this.scene, fence.scene, 1.25, 4.4, -5.6, 0.0);
-    placeNormalized(this.scene, fence.scene, 1.25, 6.9, -5.6, 0.0);
+    // Warm fairytale village lantern posts framing the square
+    this.addLanternPost(-5.2, 1.6);
+    this.addLanternPost(5.2, -4.6);
+    this.addLanternPost(4.6, 5.2);
 
-    // Lush fairytale trees framing the square & eastern monster meadow
+    placeNormalized(this.scene, barrel.scene, 1.0, -4.3, -4.7, 0.4, this.colliders, 0.5);
+    placeNormalized(this.scene, barrel.scene, 0.92, -3.7, -4.2, 1.1, this.colliders, 0.45);
+    placeNormalized(this.scene, fence.scene, 1.25, 4.4, -5.8, 0.0);
+    placeNormalized(this.scene, fence.scene, 1.25, 6.9, -5.8, 0.0);
+
     const treeSpots: [boolean, number, number, number, number][] = [
       [true, -14.5, -10.5, 6.4, 0.3],
       [false, -4.5, -13.0, 5.6, 1.2],
@@ -355,7 +499,6 @@ export class FairytaleWorld {
       placeNormalized(this.scene, isT1 ? tree1.scene : tree2.scene, th, tx, tz, rot, this.colliders, 0.85);
     }
 
-    // Bushes & mossy rocks
     const bushSpots: [number, number, number][] = [
       [-6.8, -6.2, 1.2],
       [5.6, -7.5, 1.3],
@@ -372,7 +515,6 @@ export class FairytaleWorld {
     this.enemyTemplates.frog = { scene: frogGltf.scene, anims: frogGltf.animations };
     this.enemyTemplates.spider = { scene: spiderGltf.scene, anims: spiderGltf.animations };
 
-    // Spawn 4 lively fairytale monsters in the eastern sunlit meadow (outside peaceful town square)
     this.spawnEnemy('frog', '翠綠跳跳蛙', new THREE.Vector3(10.6, 0, 1.8));
     this.spawnEnemy('frog', '露珠跳跳蛙', new THREE.Vector3(13.2, 0, -2.4));
     this.spawnEnemy('spider', '森林毛蜘蛛', new THREE.Vector3(12.2, 0, 6.2));
@@ -386,8 +528,6 @@ export class FairytaleWorld {
     const root = new THREE.Group();
     root.position.copy(homePos);
 
-    // Clone via SkeletonUtils-like clean clone: since Frog/Spider have simple armatures, clone works or use SkeletonUtils
-    // Note: we import SkeletonUtils dynamically? Actually let's build a clean fresh instance using SkeletonUtils!
     const model = cloneSkinned(tmpl.scene);
     stylizeStorybookMaterials(model, 0.08);
     model.updateMatrixWorld(true);
@@ -402,7 +542,6 @@ export class FairytaleWorld {
     }
     root.add(model);
 
-    // Contact shadow
     const sh = new THREE.Mesh(
       new THREE.CircleGeometry(0.55, 16).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: '#1b2c25', transparent: true, opacity: 0.3, depthWrite: false })
@@ -410,7 +549,6 @@ export class FairytaleWorld {
     sh.position.y = 0.03;
     root.add(sh);
 
-    // Crisp overhead HP bar
     const hpBg = new THREE.Mesh(
       new THREE.PlaneGeometry(1.15, 0.14),
       new THREE.MeshBasicMaterial({ color: '#1e1b2e', side: THREE.DoubleSide })
@@ -470,7 +608,6 @@ export class FairytaleWorld {
     const group = new THREE.Group();
     group.position.set(pos.x, 0, pos.z);
 
-    // Riteborn-style tall glowing loot beam!
     const beamH = rarity === 'legendary' ? 6.2 : rarity === 'rare' ? 4.6 : 3.4;
     const beam = new THREE.Mesh(
       new THREE.CylinderGeometry(0.06, 0.24, beamH, 10, 1, true),
@@ -485,7 +622,6 @@ export class FairytaleWorld {
     beam.position.y = beamH * 0.5;
     group.add(beam);
 
-    // Floating sparkling crystal/chest icon on ground
     const gem = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.28, 0),
       new THREE.MeshStandardMaterial({
@@ -499,7 +635,6 @@ export class FairytaleWorld {
     gem.name = 'lootGem';
     group.add(gem);
 
-    // Ground glow ring
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.26, 0.46, 20).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({
@@ -526,7 +661,6 @@ export class FairytaleWorld {
   }
 
   public resolveCollisions(pos: THREE.Vector3, radius: number): void {
-    // Keep within sunlit village + meadow bounds
     pos.x = THREE.MathUtils.clamp(pos.x, -16.5, 16.5);
     pos.z = THREE.MathUtils.clamp(pos.z, -14.5, 14.5);
     for (const c of this.colliders) {
@@ -544,10 +678,8 @@ export class FairytaleWorld {
   }
 
   public update(dt: number, time: number, playerPos: THREE.Vector3): void {
-    // Flicker town bonfire warmly
     this.bonfireLight.intensity = 3.2 + Math.sin(time * 9.3) * 0.45 + Math.cos(time * 15.1) * 0.25;
 
-    // Drift blossom petals gently in the fairytale breeze
     const pArr = this.petalParticles.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pArr.count; i++) {
       let x = pArr.getX(i) + dt * 0.65;
@@ -562,7 +694,6 @@ export class FairytaleWorld {
     }
     pArr.needsUpdate = true;
 
-    // Rise bonfire embers
     const eArr = this.emberParticles.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < eArr.count; i++) {
       let y = eArr.getY(i) + dt * 1.1;
@@ -573,7 +704,6 @@ export class FairytaleWorld {
     }
     eArr.needsUpdate = true;
 
-    // Bob loot crystals
     for (const drop of this.loots) {
       drop.age += dt;
       const gem = drop.group.getObjectByName('lootGem');
@@ -583,7 +713,6 @@ export class FairytaleWorld {
       }
     }
 
-    // Update fairytale monsters
     for (const e of this.enemies) {
       e.mixer.update(dt);
       if (e.dead) {
@@ -606,7 +735,6 @@ export class FairytaleWorld {
         if (e.flashTimer <= 0) e.root.scale.setScalar(1);
       }
 
-      // Apply knockback decay
       e.pos.addScaledVector(e.vel, dt);
       e.vel.multiplyScalar(Math.exp(-8 * dt));
 
@@ -617,7 +745,7 @@ export class FairytaleWorld {
 
       let desiredAnim = e.kind === 'frog' ? 'FrogArmature|Frog_Idle' : 'SpiderArmature|Spider_Idle';
 
-      if (distPlayer < 7.2 && distPlayer > 1.5 && distHome < 9.5) {
+      if (distPlayer < 6.4 && distPlayer > 1.5 && distHome < 9.5) {
         toPlayer.normalize();
         const moveSpd = e.kind === 'frog' ? 2.1 : 2.55;
         e.pos.addScaledVector(toPlayer, moveSpd * dt);
@@ -629,7 +757,6 @@ export class FairytaleWorld {
         e.root.rotation.y = Math.atan2(toHome.x, toHome.z);
         desiredAnim = e.kind === 'frog' ? 'FrogArmature|Frog_Jump' : 'SpiderArmature|Spider_Walk';
       } else {
-        // Gentle idle look-around
         e.root.rotation.y += Math.sin(time * 0.8 + e.id) * dt * 0.25;
       }
 
@@ -649,10 +776,6 @@ export class FairytaleWorld {
   }
 }
 
-/**
- * Proper SkeletonUtils.clone equivalent without extra bundle imports:
- * Rebinds SkinnedMesh skeletons to cloned bone hierarchy so multiple monsters animate independently!
- */
 function cloneSkinned(source: THREE.Object3D): THREE.Object3D {
   return SkeletonUtils.clone(source);
 }

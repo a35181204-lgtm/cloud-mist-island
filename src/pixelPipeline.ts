@@ -1,29 +1,30 @@
 import * as THREE from 'three';
 
 export type PixelMode = '270p' | '360p' | 'hd';
+export type TimeOfDay = 'day' | 'sunset' | 'night';
 
 /**
- * Riteborn-inspired 3D-to-Pixel rendering pipeline:
- * - Orthographic isometric camera with texel-snapping to eliminate pixel crawl.
- * - Low-resolution offscreen render target (Color + DepthTexture) with NearestFilter.
- * - Fullscreen post-processing pass adding crisp 1px fairytale outlines, subtle sunlit
- *   rim accents, and clean storybook palette quantization.
+ * Upgraded 270p Bright Fairytale 3D-to-Pixel Render Pipeline:
+ * - Defaults to crisp 270p (480x270) for punchy readable chibi silhouettes & zero clutter.
+ * - Texel-snapped orthographic isometric camera eliminates pixel crawling.
+ * - Dual depth + luminance bevel edge pass: warm dark-plum outer outlines + subtle sunlit
+ *   1px top-left bevel highlights + storybook 3-band color harmony.
  */
 export class PixelPipeline {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly camera: THREE.OrthographicCamera;
-  public mode: PixelMode = '360p';
+  public mode: PixelMode = '270p';
 
   private rt: THREE.WebGLRenderTarget;
   private postScene: THREE.Scene;
   private postCam: THREE.OrthographicCamera;
   private postMat: THREE.ShaderMaterial;
-  private frustumHeight = 13.8;
+  private frustumHeight = 12.6;
   private targetPos = new THREE.Vector3();
   private camOffset = new THREE.Vector3(14, 15.5, 14);
   private aspect = 16 / 9;
-  private renderWidth = 640;
-  private renderHeight = 360;
+  private renderWidth = 480;
+  private renderHeight = 270;
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -35,7 +36,7 @@ export class PixelPipeline {
     this.renderer.shadowMap.type = THREE.BasicShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.14;
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.display = 'block';
@@ -47,9 +48,9 @@ export class PixelPipeline {
     const halfW = halfH * this.aspect;
     this.camera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 0.5, 90);
     this.camera.position.copy(this.camOffset);
-    this.camera.lookAt(0, 0.8, 0);
+    this.camera.lookAt(0, 0.75, 0);
 
-    this.rt = this.createTarget(640, 360);
+    this.rt = this.createTarget(480, 270);
 
     this.postScene = new THREE.Scene();
     this.postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -57,11 +58,14 @@ export class PixelPipeline {
       uniforms: {
         tDiffuse: { value: this.rt.texture },
         tDepth: { value: this.rt.depthTexture },
-        uResolution: { value: new THREE.Vector2(640, 360) },
+        uResolution: { value: new THREE.Vector2(480, 270) },
         uCameraNear: { value: this.camera.near },
         uCameraFar: { value: this.camera.far },
         uEnablePixelFX: { value: 1.0 },
-        uOutlineColor: { value: new THREE.Color('#271e35') },
+        uOutlineColor: { value: new THREE.Color('#2a1f38') },
+        uShadowTint: { value: new THREE.Color('#3b3366') },
+        uHighlightTint: { value: new THREE.Color('#fff4cc') },
+        uQuantLevels: { value: 16.0 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -78,6 +82,9 @@ export class PixelPipeline {
         uniform float uCameraFar;
         uniform float uEnablePixelFX;
         uniform vec3 uOutlineColor;
+        uniform vec3 uShadowTint;
+        uniform vec3 uHighlightTint;
+        uniform float uQuantLevels;
         varying vec2 vUv;
 
         float linearDepth(vec2 uv) {
@@ -90,7 +97,7 @@ export class PixelPipeline {
         }
 
         void main() {
-          vec3 col = texture2D(tDiffuse, vUv).rgb;
+          vec3 col = clamp(texture2D(tDiffuse, vUv).rgb, 0.0, 1.0);
           if (uEnablePixelFX < 0.5) {
             gl_FragColor = vec4(col, 1.0);
             return;
@@ -103,26 +110,33 @@ export class PixelPipeline {
           float dU = linearDepth(vUv + vec2(0.0, px.y));
           float dD = linearDepth(vUv + vec2(0.0, -px.y));
 
-          // Crisp depth silhouette outline (foreground pixels darker edge when far behind neighbor)
-          float depthDiff = max(
-            max(dL - dC, dR - dC),
-            max(dU - dC, dD - dC)
-          );
-          float outline = smoothstep(0.42, 0.95, depthDiff);
+          // 1. Crisp 1px silhouette outline (foreground pixels darker edge when far behind neighbor)
+          float depthDiff = max(max(dL - dC, dR - dC), max(dU - dC, dD - dC));
+          float outline = smoothstep(0.38, 0.88, depthDiff);
 
-          // Subtle sunlit top-left bevel highlight on shallow step edges
-          float bevel = smoothstep(0.18, 0.42, max(dC - dU, dC - dL)) * (1.0 - outline);
+          // 2. Subtle sunlit 1px bevel highlight along top-left ridges (Riteborn / t3ssel8r style)
+          vec3 colU = clamp(texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb, 0.0, 1.0);
+          vec3 colL = clamp(texture2D(tDiffuse, vUv + vec2(-px.x, 0.0)).rgb, 0.0, 1.0);
+          float depthRidge = smoothstep(0.14, 0.36, max(dC - dU, dC - dL));
+          float lumaRidge = smoothstep(0.10, 0.24, max(luma(col) - luma(colU), luma(col) - luma(colL)));
+          float bevel = clamp(depthRidge * 0.85 + lumaRidge * 0.45, 0.0, 1.0) * (1.0 - outline);
 
-          // Gentle storybook palette quantization (keeps sunlit tones smooth yet pixel-art crisp)
-          float levels = 22.0;
-          vec3 quant = floor(col * levels + 0.5) / levels;
-          // Warm sunlit saturation boost
+          // 3. Storybook 3-band cel color harmony: cool-lavender shadows + warm-sunlit highlights
+          float lum = luma(col);
+          vec3 tinted = col;
+          float shadowMask = 1.0 - smoothstep(0.12, 0.44, lum);
+          float hiMask = smoothstep(0.62, 0.92, lum);
+          tinted = mix(tinted, tinted * mix(vec3(1.0), uShadowTint * 1.45, 0.35), shadowMask * 0.42);
+          tinted = mix(tinted, mix(tinted, uHighlightTint, 0.22), hiMask * 0.5);
+
+          // Clean pixel palette quantization
+          vec3 quant = floor(clamp(tinted, 0.0, 1.0) * uQuantLevels + 0.5) / uQuantLevels;
           float g = luma(quant);
-          quant = mix(vec3(g), quant, 1.09);
-          quant = mix(quant, quant + vec3(0.07, 0.06, 0.03), bevel * 0.45);
+          quant = clamp(mix(vec3(g), quant, 1.12), 0.0, 1.0);
 
-          // Blend warm dark-plum outline (softer & more fairy-tale than pure harsh black)
-          vec3 finalCol = mix(quant, mix(uOutlineColor, quant * 0.28, 0.35), outline * 0.88);
+          // Apply 1px bright bevel highlight and warm dark-plum silhouette outline
+          quant = mix(quant, clamp(quant + vec3(0.12, 0.11, 0.07), 0.0, 1.0), bevel * 0.42);
+          vec3 finalCol = mix(quant, mix(uOutlineColor, quant * 0.25, 0.3), outline * 0.9);
           gl_FragColor = vec4(finalCol, 1.0);
         }
       `,
@@ -158,8 +172,27 @@ export class PixelPipeline {
     this.resize(dom.parentElement?.clientWidth || 1280, dom.parentElement?.clientHeight || 720);
   }
 
+  public setTimePalette(tod: TimeOfDay): void {
+    if (tod === 'day') {
+      this.postMat.uniforms.uOutlineColor.value.set('#2a1f38');
+      this.postMat.uniforms.uShadowTint.value.set('#433c78');
+      this.postMat.uniforms.uHighlightTint.value.set('#fff5cc');
+      this.renderer.toneMappingExposure = 1.15;
+    } else if (tod === 'sunset') {
+      this.postMat.uniforms.uOutlineColor.value.set('#2d192c');
+      this.postMat.uniforms.uShadowTint.value.set('#583063');
+      this.postMat.uniforms.uHighlightTint.value.set('#ffd29d');
+      this.renderer.toneMappingExposure = 1.08;
+    } else {
+      this.postMat.uniforms.uOutlineColor.value.set('#141124');
+      this.postMat.uniforms.uShadowTint.value.set('#1e2652');
+      this.postMat.uniforms.uHighlightTint.value.set('#ffdca3');
+      this.renderer.toneMappingExposure = 1.02;
+    }
+  }
+
   public setZoom(frustumHeight: number): void {
-    this.frustumHeight = THREE.MathUtils.clamp(frustumHeight, 8.5, 20.0);
+    this.frustumHeight = THREE.MathUtils.clamp(frustumHeight, 7.6, 18.5);
     const halfH = this.frustumHeight * 0.5;
     const halfW = halfH * this.aspect;
     this.camera.left = -halfW;
@@ -186,9 +219,11 @@ export class PixelPipeline {
     if (this.mode === '270p') {
       this.renderHeight = 270;
       this.renderWidth = Math.max(320, Math.round(270 * this.aspect));
+      this.postMat.uniforms.uQuantLevels.value = 16.0;
     } else if (this.mode === '360p') {
       this.renderHeight = 360;
       this.renderWidth = Math.max(420, Math.round(360 * this.aspect));
+      this.postMat.uniforms.uQuantLevels.value = 20.0;
     } else {
       this.renderHeight = h;
       this.renderWidth = w;
@@ -203,16 +238,15 @@ export class PixelPipeline {
   }
 
   public followTarget(worldPos: THREE.Vector3, dt: number, shakeOffset?: THREE.Vector3): void {
-    const lerpAlpha = 1 - Math.exp(-8.5 * dt);
+    const lerpAlpha = 1 - Math.exp(-9.0 * dt);
     this.targetPos.lerp(worldPos, lerpAlpha);
 
     const desiredPos = this.targetPos.clone().add(this.camOffset);
     if (shakeOffset) desiredPos.add(shakeOffset);
 
     this.camera.position.copy(desiredPos);
-    this.camera.lookAt(this.targetPos.x, this.targetPos.y + 0.75, this.targetPos.z);
+    this.camera.lookAt(this.targetPos.x, this.targetPos.y + 0.72, this.targetPos.z);
 
-    // Texel snapping in camera view space to prevent pixel crawling in pixel modes
     if (this.mode !== 'hd') {
       this.camera.updateMatrixWorld();
       const worldPerPixel = this.frustumHeight / this.renderHeight;
