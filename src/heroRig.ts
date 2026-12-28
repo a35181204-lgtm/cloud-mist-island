@@ -84,6 +84,9 @@ export class HeroActor {
   private currentAnimName = '';
   private busyTimer = 0;
   private comboStep = 0;
+  private rollAnimTimer = 0;
+  private rollAnimDuration = 0.44;
+  private visualPivot = new THREE.Group();
 
   // Bone-attached gear for Option B (tall Quaternius knight)
   private handMount: THREE.Group | null = null;
@@ -107,6 +110,7 @@ export class HeroActor {
     this.contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
     this.contactShadow.position.y = 0.03;
     this.root.add(this.contactShadow);
+    this.root.add(this.visualPivot);
   }
 
   public async load(loader: GLTFLoader): Promise<void> {
@@ -119,7 +123,7 @@ export class HeroActor {
       this.knightScene = knightGltf.scene;
       stylizeStorybookMaterials(this.knightScene, 0.04);
       normalizeModelHeight(this.knightScene, 1.72);
-      this.root.add(this.knightScene);
+      this.visualPivot.add(this.knightScene);
 
       this.knightMixer = new THREE.AnimationMixer(this.knightScene);
       for (const clip of knightGltf.animations) {
@@ -130,7 +134,7 @@ export class HeroActor {
       stylizeStorybookMaterials(this.mageScene, 0.04);
       normalizeModelHeight(this.mageScene, 1.72);
       this.mageScene.visible = false;
-      this.root.add(this.mageScene);
+      this.visualPivot.add(this.mageScene);
 
       this.mageMixer = new THREE.AnimationMixer(this.mageScene);
       for (const clip of mageGltf.animations) {
@@ -176,7 +180,7 @@ export class HeroActor {
       });
       // Tall 4.5-head adventurer stands taller than the 3-head chibi hero
       normalizeModelHeight(this.knightScene, 2.08);
-      this.root.add(this.knightScene);
+      this.visualPivot.add(this.knightScene);
 
       this.knightMixer = new THREE.AnimationMixer(this.knightScene);
       for (const clip of heroGltf.animations) {
@@ -446,11 +450,20 @@ export class HeroActor {
   }
 
   public playDodge(): number {
-    const duration = 0.4;
+    const duration = 0.44;
+    this.rollAnimDuration = duration;
+    this.rollAnimTimer = duration;
     if (this.kind === 'chibi') {
-      this.playClip('Dodge_Forward', false, 1.45, 0.05);
+      // Combine KayKit crouch/jump tuck with a crisp 360° forward somersault on visualPivot
+      if (!this.playClip('Jump_Full_Short', false, 1.85, 0.04)) {
+        this.playClip('Dodge_Forward', false, 1.5, 0.04);
+      }
     } else {
-      this.playClip('HumanArmature|Roll_sword', false, 1.55, 0.05);
+      const actions = this.getActiveActions();
+      const rollAct = actions.get('HumanArmature|Roll_sword') || actions.get('HumanArmature|Roll');
+      const clipDur = rollAct ? rollAct.getClip().duration : 0.9;
+      // Time the clip so the entire 360° somersault completes cleanly inside `duration`
+      this.playClip('HumanArmature|Roll_sword', false, Math.max(1.2, clipDur / duration), 0.04);
     }
     this.isBusy = true;
     this.busyTimer = duration;
@@ -463,6 +476,33 @@ export class HeroActor {
     } else if (this.knightMixer) {
       this.knightMixer.update(dt);
     }
+
+    // Drive physical 360° forward somersault arc for Option A (KayKit has no built-in somersault clip)
+    if (this.rollAnimTimer > 0) {
+      this.rollAnimTimer = Math.max(0, this.rollAnimTimer - dt);
+      const t = 1 - this.rollAnimTimer / this.rollAnimDuration;
+      if (this.kind === 'chibi') {
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        const spin = ease * Math.PI * 2;
+        const pivotY = 0.72;
+        const hop = Math.sin(t * Math.PI) * 0.28;
+        this.visualPivot.rotation.x = spin;
+        // Rotate cleanly around torso center instead of feet so hero rolls forward on the ground
+        this.visualPivot.position.y = pivotY - Math.cos(spin) * pivotY + hop;
+        this.visualPivot.position.z = -Math.sin(spin) * pivotY * 0.45;
+        const squash = t > 0.82 ? 1 - Math.sin(((t - 0.82) / 0.18) * Math.PI) * 0.14 : 1;
+        this.visualPivot.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
+      } else {
+        const hop = Math.sin(t * Math.PI) * 0.12;
+        this.visualPivot.position.y = hop;
+      }
+      if (this.rollAnimTimer <= 0) {
+        this.visualPivot.rotation.set(0, 0, 0);
+        this.visualPivot.position.set(0, 0, 0);
+        this.visualPivot.scale.set(1, 1, 1);
+      }
+    }
+
     if (this.isBusy) {
       this.busyTimer -= dt;
       if (this.busyTimer <= 0) {

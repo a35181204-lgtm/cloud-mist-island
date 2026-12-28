@@ -158,7 +158,10 @@ async function bootstrap(): Promise<void> {
   let mp = 100;
   const maxMp = 100;
   let dodgeTimer = 0;
+  let dodgeDuration = 0.44;
   const dodgeDir = new THREE.Vector3(0, 0, 1);
+  let pointerAimActive = false;
+  let pointerOverHud = false;
   let attackCooldown = 0;
   let skillCooldown = 0;
   let shakeTimer = 0;
@@ -333,10 +336,23 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  function triggerBasicAttack(): void {
+  function getCastAngle(forceCursor: boolean): number {
+    if (forceCursor || (pointerAimActive && !pointerOverHud)) {
+      const toAim = aimWorld.clone().sub(playerPos).setY(0);
+      if (toAim.lengthSq() > 0.04) {
+        return Math.atan2(toAim.x, toAim.z);
+      }
+    }
+    const mv = getMoveVector();
+    if (mv.lengthSq() > 0.01) {
+      return Math.atan2(mv.x, mv.z);
+    }
+    return chibiHero.facingAngle;
+  }
+
+  function triggerBasicAttack(forceCursor = true): void {
     if (attackCooldown > 0 || dodgeTimer > 0) return;
-    const toAim = aimWorld.clone().sub(playerPos).setY(0);
-    const angle = toAim.lengthSq() > 0.001 ? Math.atan2(toAim.x, toAim.z) : chibiHero.facingAngle;
+    const angle = getCastAngle(forceCursor);
 
     let maxDur = 0.34;
     let isHeavy = false;
@@ -411,7 +427,7 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  function triggerLinkedSkill(): void {
+  function triggerLinkedSkill(forceCursor = false): void {
     if (skillCooldown > 0 || dodgeTimer > 0) return;
     if (mp < 14) {
       showToast('魔力恢復中...');
@@ -420,8 +436,7 @@ async function bootstrap(): Promise<void> {
     mp = Math.max(0, mp - 14);
     updateVitals();
 
-    const toAim = aimWorld.clone().sub(playerPos).setY(0);
-    const angle = toAim.lengthSq() > 0.001 ? Math.atan2(toAim.x, toAim.z) : chibiHero.facingAngle;
+    const angle = getCastAngle(forceCursor);
     for (const actor of getActiveActors()) {
       actor.setFacing(angle, 1, true);
       actor.playCast();
@@ -444,16 +459,18 @@ async function bootstrap(): Promise<void> {
     if (move.lengthSq() > 0.01) {
       dodgeDir.copy(move).normalize();
     } else {
-      const toAim = aimWorld.clone().sub(playerPos).setY(0);
-      if (toAim.lengthSq() > 0.01) dodgeDir.copy(toAim).normalize();
+      const a = getCastAngle(false);
+      dodgeDir.set(Math.sin(a), 0, Math.cos(a)).normalize();
     }
     const angle = Math.atan2(dodgeDir.x, dodgeDir.z);
+    let maxDur = 0.44;
     for (const actor of getActiveActors()) {
       actor.setFacing(angle, 1, true);
-      actor.playDodge();
-      spawnDust(actor.root.position, 5, '#fef3c7');
+      maxDur = Math.max(maxDur, actor.playDodge());
+      spawnDust(actor.root.position, 6, '#fef3c7');
     }
-    dodgeTimer = 0.34;
+    dodgeDuration = maxDur;
+    dodgeTimer = maxDur;
     sfx.dodge();
   }
 
@@ -496,11 +513,21 @@ async function bootstrap(): Promise<void> {
     }
     if (e.repeat) return;
     keys.add(e.code);
+    if (
+      e.code === 'KeyW' ||
+      e.code === 'KeyA' ||
+      e.code === 'KeyS' ||
+      e.code === 'KeyD' ||
+      e.code.startsWith('Arrow')
+    ) {
+      // Steering with WASD prioritizes the hero's facing direction until the mouse moves on the arena
+      pointerAimActive = false;
+    }
     if (e.code === 'Space') {
       e.preventDefault();
       triggerDodge();
     } else if (e.code === 'KeyQ') {
-      triggerLinkedSkill();
+      triggerLinkedSkill(false);
     } else if (e.code === 'KeyE') {
       triggerGearSwap();
     } else if (e.code === 'Digit1') {
@@ -516,14 +543,30 @@ async function bootstrap(): Promise<void> {
     keys.delete(e.code);
   });
 
-  stage.addEventListener('pointermove', (e) => {
+  window.addEventListener('pointermove', (e) => {
+    const target = e.target as HTMLElement | null;
+    const overHud = Boolean(target && (target.closest('#hud-top') || target.closest('#hud-bottom')));
+    pointerOverHud = overHud;
+    if (overHud) {
+      reticle.visible = false;
+      return;
+    }
     const rect = stage.getBoundingClientRect();
     mouseNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     mouseNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    pointerAimActive = true;
+    reticle.visible = true;
   });
 
   stage.addEventListener('pointerdown', (e) => {
-    if (e.button === 0) triggerBasicAttack();
+    const rect = stage.getBoundingClientRect();
+    mouseNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    mouseNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    pointerOverHud = false;
+    pointerAimActive = true;
+    raycaster.setFromCamera(mouseNdc, pipeline.camera);
+    raycaster.ray.intersectPlane(groundPlane, aimWorld);
+    if (e.button === 0) triggerBasicAttack(true);
     else if (e.button === 2) triggerDodge();
   });
 
@@ -573,9 +616,10 @@ async function bootstrap(): Promise<void> {
     btnMute.textContent = sfx.muted ? '🔇' : '🔊';
   });
 
-  document.getElementById('act-attack')!.addEventListener('click', triggerBasicAttack);
+  // Clicking HUD action buttons ALWAYS fires in hero's current facing direction (never toward the bottom bar!)
+  document.getElementById('act-attack')!.addEventListener('click', () => triggerBasicAttack(false));
   document.getElementById('act-dodge')!.addEventListener('click', triggerDodge);
-  document.getElementById('act-skill')!.addEventListener('click', triggerLinkedSkill);
+  document.getElementById('act-skill')!.addEventListener('click', () => triggerLinkedSkill(false));
   document.getElementById('act-equip')!.addEventListener('click', triggerGearSwap);
 
   function toggleGem(key: keyof typeof gems): void {
@@ -639,18 +683,28 @@ async function bootstrap(): Promise<void> {
       if (toastTimer <= 0) toastEl.classList.remove('show');
     }
 
-    // Raycast mouse cursor onto ground plane for smooth Option 2A aiming
-    raycaster.setFromCamera(mouseNdc, pipeline.camera);
-    if (raycaster.ray.intersectPlane(groundPlane, aimWorld)) {
-      reticle.position.set(aimWorld.x, 0.05, aimWorld.z);
-      reticle.rotation.z = elapsed * 1.4;
+    // Raycast mouse cursor onto ground plane when cursor is actively over the arena
+    if (!pointerOverHud) {
+      raycaster.setFromCamera(mouseNdc, pipeline.camera);
+      if (raycaster.ray.intersectPlane(groundPlane, aimWorld)) {
+        reticle.position.set(aimWorld.x, 0.05, aimWorld.z);
+        reticle.rotation.z = elapsed * 1.4;
+      }
     }
 
     // Movement & animation state
     if (dodgeTimer > 0) {
-      dodgeTimer -= dt;
-      playerPos.addScaledVector(dodgeDir, 10.6 * dt);
+      dodgeTimer = Math.max(0, dodgeTimer - dt);
+      const t = 1 - dodgeTimer / Math.max(0.01, dodgeDuration);
+      // Natural somersault momentum: strong burst at launch, clean brake on landing (no ice-skating drift!)
+      const rollSpeed = 12.2 * Math.sin(Math.min(1, t) * Math.PI * 0.85 + 0.15);
+      playerPos.addScaledVector(dodgeDir, rollSpeed * dt);
       world.resolveCollisions(playerPos, 0.58);
+      if (Math.random() < dt * 20) {
+        for (const actor of getActiveActors()) {
+          spawnDust(actor.root.position, 1, '#f3ebd8');
+        }
+      }
     } else {
       const move = getMoveVector();
       const moving = move.lengthSq() > 0.01;
@@ -672,11 +726,17 @@ async function bootstrap(): Promise<void> {
           }
         }
       } else if (!anyBusy) {
-        // Gently face mouse cursor while standing ready
-        const toAim = aimWorld.clone().sub(playerPos).setY(0);
-        const aimAngle = toAim.lengthSq() > 0.04 ? Math.atan2(toAim.x, toAim.z) : chibiHero.facingAngle;
+        // Only rotate toward mouse cursor while idle if user actually aimed with mouse on the arena
+        if (pointerAimActive && !pointerOverHud) {
+          const toAim = aimWorld.clone().sub(playerPos).setY(0);
+          if (toAim.lengthSq() > 0.08) {
+            const aimAngle = Math.atan2(toAim.x, toAim.z);
+            for (const actor of getActiveActors()) {
+              actor.setFacing(aimAngle, dt * 0.65);
+            }
+          }
+        }
         for (const actor of getActiveActors()) {
-          actor.setFacing(aimAngle, dt * 0.5);
           actor.playIdle();
         }
       }

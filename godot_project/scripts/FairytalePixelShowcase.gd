@@ -383,8 +383,16 @@ func _play_run() -> void:
 	_play_on(tall_ap, "HumanArmature|Run_swordRight", 1.12)
 
 
+var pointer_aim_active := false
+var dodge_duration := 0.44
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
+	if event is InputEventMouseMotion:
+		pointer_aim_active = true
+	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]:
+			pointer_aim_active = false
 		match event.keycode:
 			KEY_TAB:
 				_apply_showcase_mode(((int(showcase_mode) + 1) % 3) as ShowcaseMode)
@@ -395,19 +403,29 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_Q:
 				_trigger_fireball()
 	elif event is InputEventMouseButton and event.pressed:
+		pointer_aim_active = true
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			_trigger_attack()
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			_trigger_dodge()
 
 
+func _get_cast_angle(force_cursor: bool) -> float:
+	if force_cursor or pointer_aim_active:
+		var dir := aim_world - player_pos
+		dir.y = 0.0
+		if dir.length_squared() > 0.04:
+			return atan2(dir.x, dir.z)
+	var mv := _get_move_vector()
+	if mv.length_squared() > 0.01:
+		return atan2(mv.x, mv.z)
+	return facing_angle
+
+
 func _trigger_attack() -> void:
 	if attack_cd > 0.0 or dodge_timer > 0.0:
 		return
-	var dir := (aim_world - player_pos)
-	dir.y = 0.0
-	if dir.length_squared() > 0.001:
-		facing_angle = atan2(dir.x, dir.z)
+	facing_angle = _get_cast_angle(true)
 	combo_step = (combo_step + 1) % 3
 	var ap_a := chibi_mage_ap if chibi_preset_idx == 2 else chibi_knight_ap
 	if ap_a:
@@ -426,21 +444,21 @@ func _trigger_dodge() -> void:
 	if dodge_timer > 0.0:
 		return
 	var mv := _get_move_vector()
-	dodge_dir = mv if mv.length_squared() > 0.01 else Vector3(sin(facing_angle), 0.0, cos(facing_angle))
-	facing_angle = atan2(dodge_dir.x, dodge_dir.z)
+	var a := atan2(mv.x, mv.z) if mv.length_squared() > 0.01 else _get_cast_angle(false)
+	dodge_dir = Vector3(sin(a), 0.0, cos(a))
+	facing_angle = a
 	var ap_a := chibi_mage_ap if chibi_preset_idx == 2 else chibi_knight_ap
-	if ap_a and ap_a.has_animation("Dodge_Forward"):
-		ap_a.play("Dodge_Forward", 0.05, 1.45)
+	if ap_a and ap_a.has_animation("Jump_Full_Short"):
+		ap_a.play("Jump_Full_Short", 0.04, 1.85)
 	if tall_ap and tall_ap.has_animation("HumanArmature|Roll_sword"):
-		tall_ap.play("HumanArmature|Roll_sword", 0.05, 1.55)
-	dodge_timer = 0.34
-	busy_timer = 0.34
+		var clip_len := tall_ap.get_animation("HumanArmature|Roll_sword").length
+		tall_ap.play("HumanArmature|Roll_sword", 0.04, maxf(1.2, clip_len / dodge_duration))
+	dodge_timer = dodge_duration
+	busy_timer = dodge_duration
 
 
 func _trigger_fireball() -> void:
-	var dir := (aim_world - player_pos)
-	dir.y = 0.0
-	var base_angle := atan2(dir.x, dir.z) if dir.length_squared() > 0.001 else facing_angle
+	var base_angle := _get_cast_angle(false)
 	facing_angle = base_angle
 	var angles := [base_angle - 0.24, base_angle, base_angle + 0.24] if gem_multishot else [base_angle]
 	for a in angles:
@@ -486,8 +504,22 @@ func _process(delta: float) -> void:
 		reticle.position = Vector3(aim_world.x, 0.06, aim_world.z)
 
 	if dodge_timer > 0.0:
-		dodge_timer -= delta
-		player_pos += dodge_dir * 10.5 * delta
+		dodge_timer = maxf(0.0, dodge_timer - delta)
+		var t := 1.0 - (dodge_timer / dodge_duration)
+		var roll_speed := 12.2 * sin(minf(1.0, t) * PI * 0.85 + 0.15)
+		player_pos += dodge_dir * roll_speed * delta
+		if chibi_knight and chibi_mage:
+			var spin := t * TAU
+			var hop := sin(t * PI) * 0.28
+			chibi_knight.rotation.x = spin
+			chibi_knight.position.y = 0.72 - cos(spin) * 0.72 + hop
+			chibi_mage.rotation.x = spin
+			chibi_mage.position.y = 0.72 - cos(spin) * 0.72 + hop
+		if dodge_timer <= 0.0 and chibi_knight and chibi_mage:
+			chibi_knight.rotation.x = 0.0
+			chibi_knight.position.y = 0.0
+			chibi_mage.rotation.x = 0.0
+			chibi_mage.position.y = 0.0
 	elif busy_timer <= 0.0:
 		var mv := _get_move_vector()
 		if mv.length_squared() > 0.01:
@@ -495,9 +527,10 @@ func _process(delta: float) -> void:
 			facing_angle = lerp_angle(facing_angle, atan2(mv.x, mv.z), clampf(delta * 16.0, 0.0, 1.0))
 			_play_run()
 		else:
-			var to_aim := aim_world - player_pos
-			if to_aim.length_squared() > 0.04:
-				facing_angle = lerp_angle(facing_angle, atan2(to_aim.x, to_aim.z), clampf(delta * 8.0, 0.0, 1.0))
+			if pointer_aim_active:
+				var to_aim := aim_world - player_pos
+				if to_aim.length_squared() > 0.08:
+					facing_angle = lerp_angle(facing_angle, atan2(to_aim.x, to_aim.z), clampf(delta * 8.0, 0.0, 1.0))
 			_play_idle()
 
 	player_pos.x = clampf(player_pos.x, -15.5, 15.5)
